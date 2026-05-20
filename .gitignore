@@ -2,3 +2,9 @@ build/
 install/
 log/
 .vscode/
+bags/
+processing/output/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd

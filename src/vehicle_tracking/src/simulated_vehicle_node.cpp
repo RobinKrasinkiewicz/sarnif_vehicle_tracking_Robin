@@ -8,10 +8,10 @@
 //   x = East (m), y = North (m), z = Up (m)
 //
 // path_mode options:
-//   1: straight, constant speed
-//   2: straight, variable speed profile (3 -> 6 gradual, then quick back to 3)
-//   3: constant speed, gentle alternating curvature (after 20s)
-//   4: variable speed + gentle alternating curvature
+//   1: straight, constant 3 m/s
+//   2: 3 m/s straight for 60 s, then constant-radius circle (R=600 m)
+//   3: straight with speed profile: 3 m/s hold, ramp to 5 m/s, hold, ramp to 3 m/s
+//   4: combined 2+3: mode-3 speed profile + mode-2 circle behavior
 //
 // Run example:
 //   ros2 run vehicle_tracking simulated_vehicle_node --ros-args
@@ -87,95 +87,66 @@ private:
 
   double speedProfileMps(int mode, double t_since_start_s, double base_speed_mps) const
   {
-    const double base = std::max(0.0, base_speed_mps);
-    if (mode == 1 || mode == 3) {
-      return base;
+    (void)base_speed_mps;
+    constexpr double kTrialLowMps = 3.0;
+    constexpr double kTrialHighMps = 5.0;
+
+    if (mode == 1 || mode == 2) {
+      return kTrialLowMps;
     }
 
-    // Modes 2 and 4: speed schedule is fixed at 3 -> 6 m/s.
-    // "Gradual up, quick down"; mode 2 is slower overall (minute-scale holds).
-    const bool minute_scale = (mode == 2);
-    const double v_low = 3.0;
-    const double v_high = 6.0;
-    const double startup_delay_s = 20.0;
-    const double ramp_up_first_s = minute_scale ? 60.0 : 20.0;
-    const double hold_high_s = minute_scale ? 180.0 : 15.0;
-    const double ramp_down_s = minute_scale ? 10.0 : 5.0;
-    const double hold_low_s = minute_scale ? 180.0 : 15.0;
-    const double ramp_up_s = minute_scale ? 60.0 : 20.0;
+    if (mode == 3 || mode == 4) {
+      // One-shot trial profile:
+      // hold 3 m/s for a few minutes, ramp to 5 m/s over 20 s, hold, ramp back to 3 m/s.
+      constexpr double kHoldLow1S = 180.0;
+      constexpr double kRampUpS = 20.0;
+      constexpr double kHoldHighS = 180.0;
+      constexpr double kRampDownS = 20.0;
 
-    if (t_since_start_s < startup_delay_s) {
-      return v_low;
+      if (t_since_start_s < kHoldLow1S) {
+        return kTrialLowMps;
+      }
+
+      double tau = t_since_start_s - kHoldLow1S;
+      if (tau < kRampUpS) {
+        return lerp(kTrialLowMps, kTrialHighMps, tau / kRampUpS);
+      }
+
+      tau -= kRampUpS;
+      if (tau < kHoldHighS) {
+        return kTrialHighMps;
+      }
+
+      tau -= kHoldHighS;
+      if (tau < kRampDownS) {
+        return lerp(kTrialHighMps, kTrialLowMps, tau / kRampDownS);
+      }
+
+      return kTrialLowMps;
     }
 
-    double tau = t_since_start_s - startup_delay_s;
-    if (tau < ramp_up_first_s) {
-      return lerp(v_low, v_high, tau / ramp_up_first_s);
-    }
-
-    tau -= ramp_up_first_s;
-    const double cycle_s = hold_high_s + ramp_down_s + hold_low_s + ramp_up_s;
-    double phase = std::fmod(tau, cycle_s);
-
-    if (phase < hold_high_s) {
-      return v_high;
-    }
-    phase -= hold_high_s;
-
-    if (phase < ramp_down_s) {
-      return lerp(v_high, v_low, phase / ramp_down_s);
-    }
-    phase -= ramp_down_s;
-
-    if (phase < hold_low_s) {
-      return v_low;
-    }
-    phase -= hold_low_s;
-
-    return lerp(v_low, v_high, phase / ramp_up_s);
+    // Fallback (should not be reached for valid mode range)
+    return kTrialLowMps;
   }
 
-  double yawRateProfileRadS(int mode, double t_since_start_s) const
+  double yawRateProfileRadS(int mode, double t_since_start_s, double current_speed_mps) const
   {
-    if (mode == 1 || mode == 2) {
+    if (mode == 1 || mode == 3) {
       return 0.0;
     }
 
-    // Modes 3 and 4: start alternating curvature after 20s.
-    if (t_since_start_s < 20.0) {
-      return 0.0;
+    if (mode == 2 || mode == 4) {
+      // Trial modes 2 and 4: 60 s straight, then constant-radius circle.
+      // omega = v / R so radius stays ~600 m even if v varies (mode 4).
+      constexpr double kTurnStartS = 60.0;
+      constexpr double kCircleRadiusM = 600.0;
+      if (t_since_start_s < kTurnStartS) {
+        return 0.0;
+      }
+      return std::max(0.0, current_speed_mps) / kCircleRadiusM;
     }
 
-    // Mode 3: very gradual and spaced-out turns.
-    // Mode 4: gentler than before.
-    const bool gradual_spaced = (mode == 3);
-    const bool gentler_mode4 = (mode == 4);
-    const double curve_rate_rad_s = gradual_spaced
-      ? (0.5 * M_PI / 180.0)   // very gentle turn rate
-      : (gentler_mode4
-        ? (1.0 * M_PI / 180.0) // gentler mode 4 turn rate
-        : (2.0 * M_PI / 180.0));
-    const double turn_angle_rad = gradual_spaced
-      ? (45.0 * M_PI / 180.0)  // shallower turn segments
-      : (gentler_mode4
-        ? (45.0 * M_PI / 180.0) // gentler mode 4 turn segments
-        : (M_PI / 2.0));        // previous mode 4 angle
-    const double curve_duration_s = turn_angle_rad / curve_rate_rad_s;
-    const double straight_duration_s = gradual_spaced ? 120.0 : 20.0;
-    const double cycle_s = 2.0 * (curve_duration_s + straight_duration_s);
-
-    double phase = std::fmod(t_since_start_s - 20.0, cycle_s);
-    if (phase < curve_duration_s) {
-      return curve_rate_rad_s;
-    }
-    phase -= curve_duration_s;
-    if (phase < straight_duration_s) {
-      return 0.0;
-    }
-    phase -= straight_duration_s;
-    if (phase < curve_duration_s) {
-      return -curve_rate_rad_s;
-    }
+    // Fallback (should not be reached for valid mode range)
     return 0.0;
   }
 
@@ -219,8 +190,8 @@ private:
       last_path_mode_ = mode;
     }
 
-    const double yaw_rate_rad_s = yawRateProfileRadS(mode, t_since_start_s);
     const double v = speedProfileMps(mode, t_since_start_s, speed_mps_);
+    const double yaw_rate_rad_s = yawRateProfileRadS(mode, t_since_start_s, v);
     const double dv = v - prev_commanded_speed_mps_;
     constexpr double kSpeedChangeEps = 1e-3;
     int speed_trend = 0;  // 1: speeding up, -1: slowing down, 0: steady
@@ -243,8 +214,8 @@ private:
     prev_commanded_speed_mps_ = v;
     have_prev_commanded_speed_ = true;
 
-    // Modes 1/2 keep configured heading; modes 3/4 integrate yaw rate.
-    if (mode == 1 || mode == 2) {
+    // Modes 1/3 keep configured heading; modes 2/4 integrate yaw rate.
+    if (mode == 1 || mode == 3) {
       heading_rad_ = heading_deg_ * M_PI / 180.0;
     } else {
       heading_rad_ += yaw_rate_rad_s * dt_safe;

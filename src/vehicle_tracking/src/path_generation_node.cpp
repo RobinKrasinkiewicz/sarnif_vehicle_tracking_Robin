@@ -51,6 +51,10 @@ public:
     base_amplitude_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/base_amplitude_m", 10);
     gv_local_x_error_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/gv_local_x_error_m", 10);
     gv_local_y_error_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/gv_local_y_error_m", 10);
+    uav_gv_local_x_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/uav_gv_local_x_m", 10);
+    uav_gv_local_y_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/uav_gv_local_y_m", 10);
+    target_gv_local_x_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/target_gv_local_x_m", 10);
+    target_gv_local_y_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/target_gv_local_y_m", 10);
     phase_deg_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/phase_estimate_deg", 10);
     target_local_x_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/target_local_x_m", 10);
     target_local_y_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/target_local_y_m", 10);
@@ -198,11 +202,6 @@ private:
         Vec2 plane_pos_local = globalToGvLocal(plane_pos_global, gv_frame);
         RCLCPP_INFO(get_logger(), "Plane local position GV frame: x=%.2f m, y=%.2f m", plane_pos_local.x, plane_pos_local.y);
 
-        // plane_state_.cog: 0=N, 90=E, 180=S, 270=W. Convert to ENU yaw (0=E, +CCW to N).
-        const double plane_cog_enu_rad = (M_PI / 2.0) - plane_state_.cog;
-        const double rel_course_rad = plane_cog_enu_rad - ground_vehicle_state_.heading;
-        const double plane_vy_local_mps = plane_state_.groundspeed * std::sin(rel_course_rad);
-
         const double gv_speed_safe_mps = std::max(1e-3, ground_vehicle_state_.speed);
         const double spatial_wavelength_safe_m = std::max(1e-3, spatial_wavelength_m_);
         const double effective_period_s = spatial_wavelength_safe_m / gv_speed_safe_mps;
@@ -229,45 +228,6 @@ private:
           return w;
         };
 
-        // Solve phase at current aircraft position from y=A*sin(phi).
-        const auto solve_phase_at_position = [&](double prev_phase_rad, bool have_prev_phase) {
-          const double y = plane_pos_local.y;
-
-          if (std::abs(y) >= amplitude_m) {
-            return (y >= 0.0) ? (100.0 * M_PI / 180.0) : (290.0 * M_PI / 180.0);
-          }
-
-          const double sin_arg = y / amplitude_m;
-          const double theta_1 = std::asin(sin_arg);
-          const double theta_2 = M_PI - theta_1;
-          const double phi_1 = wrap_0_2pi(theta_1);
-          const double phi_2 = wrap_0_2pi(theta_2);
-
-          if (std::abs(plane_vy_local_mps) < 1e-3) {
-            if (have_prev_phase) {
-              const auto angle_distance = [](double a, double b) {
-                const double d = std::abs(a - b);
-                return std::min(d, 2.0 * M_PI - d);
-              };
-              return (angle_distance(phi_1, prev_phase_rad) <= angle_distance(phi_2, prev_phase_rad))
-                ? phi_1
-                : phi_2;
-            }
-            return phi_1;
-          }
-
-          const double velocity_sign = (plane_vy_local_mps >= 0.0) ? 1.0 : -1.0;
-          return (std::cos(theta_1) * velocity_sign >= 0.0) ? phi_1 : phi_2;
-        };
-
-        double phase_at_position_rad = 0.0;
-        if (amplitude_m > 1e-6) {
-          phase_at_position_rad = solve_phase_at_position(prev_phase_at_position_rad_, have_prev_phase_at_position_);
-        }
-
-        prev_phase_at_position_rad_ = phase_at_position_rad;
-        have_prev_phase_at_position_ = true;
-
         if (have_target_state_) {
           const double target_err_x = target_pos_local_.x - plane_pos_local.x;
           if (!std::isfinite(target_pos_local_.x) ||
@@ -293,7 +253,7 @@ private:
           } else {
             // Subsequent safety resets reinitialize near current aircraft position.
             target_pos_local_ = plane_pos_local;
-            target_phase_rad_ = (amplitude_m > 1e-6) ? phase_at_position_rad : 0.0;
+            target_phase_rad_ = wrap_0_2pi(spatial_angular_freq_rad_m * target_pos_local_.x);
           }
           have_target_state_ = true;
         } else if (dt_s > 1e-6) {
@@ -337,7 +297,23 @@ private:
         y_err_msg.data = plane_pos_local.y - target_local.y;
         gv_local_y_error_debug_pub_->publish(y_err_msg);
 
-        const double phase_deg = radToDeg(wrap_0_2pi(phase_at_position_rad));
+        std_msgs::msg::Float64 uav_gv_x_msg{};
+        uav_gv_x_msg.data = plane_pos_local.x;
+        uav_gv_local_x_debug_pub_->publish(uav_gv_x_msg);
+
+        std_msgs::msg::Float64 uav_gv_y_msg{};
+        uav_gv_y_msg.data = plane_pos_local.y;
+        uav_gv_local_y_debug_pub_->publish(uav_gv_y_msg);
+
+        std_msgs::msg::Float64 target_gv_x_msg{};
+        target_gv_x_msg.data = target_local.x;
+        target_gv_local_x_debug_pub_->publish(target_gv_x_msg);
+
+        std_msgs::msg::Float64 target_gv_y_msg{};
+        target_gv_y_msg.data = target_local.y;
+        target_gv_local_y_debug_pub_->publish(target_gv_y_msg);
+
+        const double phase_deg = radToDeg(wrap_0_2pi(target_phase_rad_));
         std_msgs::msg::Float64 phase_deg_msg{};
         phase_deg_msg.data = phase_deg;
         phase_deg_debug_pub_->publish(phase_deg_msg);
@@ -398,10 +374,9 @@ private:
 
         RCLCPP_INFO(
           get_logger(),
-          "Phase estimate: %.1f deg (y=%.2f m, vy_local=%.2f m/s, A=%.2f m)",
+          "Integrated phase: %.1f deg (target_y=%.2f m, A=%.2f m)",
           phase_deg,
-          plane_pos_local.y,
-          plane_vy_local_mps,
+          target_local.y,
           amplitude_m);
         RCLCPP_INFO(
           get_logger(),
@@ -437,7 +412,6 @@ private:
               local_cart_.Reset(gv_lat_origin_, gv_lon_origin_);
               have_target_state_ = false;
               have_prev_target_time_ = false;
-              have_prev_phase_at_position_ = false;
               did_startup_anchor_init_ = false;
           }
           ground_vehicle_state_.latitude = fix.latitude;
@@ -473,7 +447,6 @@ private:
         // Process plane local position data if needed for path generation
         const auto& local_pos = *msg;
         plane_state_.groundspeed = std::hypot(local_pos.vx, local_pos.vy);
-        plane_state_.cog = std::atan2(local_pos.vy, local_pos.vx); // radians
         have_plane_local_ = true;
     }
 
@@ -489,7 +462,6 @@ private:
       double longitude;
       double altitude;
       double groundspeed;
-      double cog;
     } plane_state_;
 
     // Subscribers
@@ -502,6 +474,10 @@ private:
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr base_amplitude_debug_pub_;
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr gv_local_x_error_debug_pub_;
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr gv_local_y_error_debug_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr uav_gv_local_x_debug_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr uav_gv_local_y_debug_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr target_gv_local_x_debug_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr target_gv_local_y_debug_pub_;
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr phase_deg_debug_pub_;
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr target_local_x_debug_pub_;
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr target_local_y_debug_pub_;
@@ -518,7 +494,7 @@ private:
     double rate_hz_{20.0};
 
 
-    double spatial_wavelength_m_{350.0};
+    double spatial_wavelength_m_{180.0};
     double cruise_speed_mps_{15.0};
     double sine_geojson_half_span_m_{200.0};
     double sine_geojson_step_m_{5.0};
@@ -536,8 +512,6 @@ private:
     Vec2 target_pos_local_{0.0, 0.0};
     double target_phase_rad_{0.0};
     bool did_startup_anchor_init_{false};
-    bool have_prev_phase_at_position_{false};
-    double prev_phase_at_position_rad_{0.0};
 
     GeographicLib::LocalCartesian local_cart_;
 
