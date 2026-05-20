@@ -15,6 +15,9 @@
 
 static const std::string kName = "Vehicle Tracking";
 
+// PX4 external fixed-wing mode. The path generator publishes a moving GPS
+// lookahead point, and this mode converts that point into a course setpoint for
+// PX4's fixed-wing lateral/longitudinal controller.
 class VehicleTracking : public px4_ros2::ModeBase {
  public:
   explicit VehicleTracking(rclcpp::Node& node)
@@ -41,6 +44,8 @@ class VehicleTracking : public px4_ros2::ModeBase {
   {
     (void)dt_s;
 
+    // PX4 expects a course angle in the NED convention: 0 rad is north and
+    // positive rotation is clockwise. That matches the geodetic bearing below.
     updateDesiredCourseFromPosition();
     _fw_ll_setpoint->updateWithAltitude(static_cast<float>(desired_alt_m_), desired_course_rad_);
   }
@@ -63,6 +68,8 @@ class VehicleTracking : public px4_ros2::ModeBase {
 
   void updateDesiredCourseFromPosition()
   {
+    // Hold the last valid course until both the plane and lookahead positions
+    // are known. This avoids publishing a transient course toward (0, 0).
     if (!desired_position_.valid || !plane_position_.valid) {
       return;
     }
@@ -82,6 +89,8 @@ class VehicleTracking : public px4_ros2::ModeBase {
     double lat2_deg,
     double lon2_deg)
   {
+    // Initial great-circle bearing from point 1 to point 2. For the distances
+    // used in this project it behaves like a local north/east course command.
     const double lat1 = lat1_deg * M_PI / 180.0;
     const double lon1 = lon1_deg * M_PI / 180.0;
     const double lat2 = lat2_deg * M_PI / 180.0;

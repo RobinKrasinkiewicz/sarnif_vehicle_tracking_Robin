@@ -1,8 +1,15 @@
+# Manual PX4 message sync for this ROS 2 workspace.
+#
+# Use this when ~/PX4-Autopilot has changed message/service definitions and
+# src/px4_msgs must match that exact PX4 checkout. Rebuild this workspace after
+# copying the files.
+
 rm -f ~/vehicle_tracking/src/px4_msgs/msg/*.msg
 rm -f ~/vehicle_tracking/src/px4_msgs/srv/*.srv
 cp ~/PX4-Autopilot/msg/*.msg ~/vehicle_tracking/src/px4_msgs/msg/
 cp ~/PX4-Autopilot/msg/versioned/*.msg ~/vehicle_tracking/src/px4_msgs/msg/
 cp ~/PX4-Autopilot/srv/*.srv ~/vehicle_tracking/src/px4_msgs/srv/
 
-
+# Verify that px4_msgs and PX4-Autopilot expose compatible message definitions.
+cd ~/vehicle_tracking/src/px4-ros2-interface-lib
 ./scripts/check-message-compatibility.py -v ~/vehicle_tracking/src/px4_msgs/ ~/PX4-Autopilot/

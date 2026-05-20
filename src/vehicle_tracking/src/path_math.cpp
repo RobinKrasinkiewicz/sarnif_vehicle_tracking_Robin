@@ -9,7 +9,8 @@
 #include <boost/math/tools/roots.hpp>
 
 double quatToYaw(const geometry_msgs::msg::Quaternion& q) {
-    // Standard ZYX yaw extraction; robust when roll/pitch are zero or small
+    // Standard ZYX yaw extraction. The simulator publishes planar motion, but
+    // this remains valid when small roll/pitch terms are present.
     const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
     const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
     return std::atan2(siny_cosp, cosy_cosp);
@@ -20,14 +21,15 @@ double radToDeg(double radians) {
 }
 
 double solveAmplitude(double speed_ratio){
+    // A straight sine path has length ratio 1.0. If the aircraft is not faster
+    // than the GV, no lateral sweep can be sustained without falling behind.
     if (speed_ratio < 1.0) {
-        // throw std::invalid_argument("No real solution: need sigma >= 1 (vP >= vB).");
         return 0.0;
     }
 
     auto f = [speed_ratio](double Ap) {
         double Ap2 = Ap * Ap;
-        double m = Ap2 / (1.0 + Ap2);  // parameter m (not modulus)
+        double m = Ap2 / (1.0 + Ap2);  // elliptic integral parameter m
         double k = std::sqrt(m);       // Boost takes modulus k where m = k^2
         double E = boost::math::ellint_2(k);
         double lhs = (2.0 / M_PI) * std::sqrt(1.0 + Ap2) * E;
@@ -45,7 +47,8 @@ double solveAmplitude(double speed_ratio){
         }
     }
 
-    // Robust root solve (toms748) once bracketed
+    // TOMS748 is a robust bracketed root solver; the returned interval is small
+    // enough that the midpoint is the desired dimensionless amplitude A'.
     std::uintmax_t max_iter = 64;
     auto tol = boost::math::tools::eps_tolerance<double>(48);
     auto result = boost::math::tools::toms748_solve(f, a, b, tol, max_iter);

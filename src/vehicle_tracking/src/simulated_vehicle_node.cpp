@@ -36,6 +36,8 @@ using namespace std::chrono_literals;
 
 static geometry_msgs::msg::Quaternion yawToQuat(double yaw_rad)
 {
+  // ROS odometry stores orientation as a quaternion even though this simulator
+  // only models planar yaw.
   geometry_msgs::msg::Quaternion q;
   q.x = 0.0;
   q.y = 0.0;
@@ -131,6 +133,8 @@ private:
 
   double yawRateProfileRadS(int mode, double t_since_start_s, double current_speed_mps) const
   {
+    // Turning modes start straight so the aircraft/path estimator can settle
+    // before the GV begins following the constant-radius arc.
     if (mode == 1 || mode == 3) {
       return 0.0;
     }
@@ -245,7 +249,8 @@ private:
     odom.pose.pose.position.z = z_u_m_;
     odom.pose.pose.orientation = yawToQuat(yaw_rad);
 
-    // Twist (simple): forward speed reported on x
+    // Twist reports forward speed in the GV body x direction. The path
+    // generator uses the speed magnitude, not the map-frame velocity vector.
     odom.twist.twist.linear.x = speed_mps;
     odom.twist.twist.linear.y = 0.0;
     odom.twist.twist.angular.z = 0.0;

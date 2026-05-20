@@ -16,6 +16,9 @@ static const bool kEnableDebugOutput = true;
 int main(int argc, char* argv[])
 {
   rclcpp::init(argc, argv);
+
+  // NodeWithMode wraps the VehicleTracking ModeBase implementation and handles
+  // registration with PX4 through the px4_ros2 interface library.
   rclcpp::spin(std::make_shared<MyNodeWithMode>(kNodeName, kEnableDebugOutput));
   rclcpp::shutdown();
   return 0;

@@ -19,13 +19,17 @@
 #include <foxglove_msgs/msg/geo_json.hpp>
 #endif
 
+// Generates the moving tracking target for the aircraft. The node consumes GV
+// odometry/GPS and PX4 aircraft position, expresses the aircraft in a
+// GV-relative frame, then publishes a NavSatFix lookahead point on a sine-wave
+// sweep path. vehicle_tracking_node turns that point into a PX4 course command.
 class PathGeneration : public rclcpp::Node
 {
 public:
   PathGeneration()
   : Node("path_generation")
   {
-    // Parameters
+    // Parameters controlling path geometry, integration rate, and debug output.
     rate_hz_ = declare_parameter<double>("rate_hz", rate_hz_);
     spatial_wavelength_m_ = declare_parameter<double>("spatial_wavelength_m", spatial_wavelength_m_);
     cruise_speed_mps_ = declare_parameter<double>("cruise_speed_mps", cruise_speed_mps_);
@@ -34,7 +38,8 @@ public:
     target_state_reset_dist_m_ = declare_parameter<double>("target_state_reset_dist_m", target_state_reset_dist_m_);
 
 
-    // Subscribers
+    // PX4 bridge topics are usually best-effort. The local GV simulator can use
+    // default reliable QoS because it is entirely inside ROS 2.
     auto px4_qos = rclcpp::QoS(rclcpp::KeepLast(10));
     px4_qos.best_effort();
     gv_odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -45,7 +50,9 @@ public:
       "/fmu/out/vehicle_global_position", px4_qos, std::bind(&PathGeneration::planeGlobalPositionCallback, this, std::placeholders::_1));
     plane_local_pos_sub_ = create_subscription<px4_msgs::msg::VehicleLocalPosition>(
       "/fmu/out/vehicle_local_position_v1", px4_qos, std::bind(&PathGeneration::planeLocalPositionCallback, this, std::placeholders::_1));
-    // Publishers
+
+    // Main output plus debug streams used by Foxglove and the processing
+    // scripts. The aircraft only needs /path/lookahead_navsat.
     lookahead_navsat_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>("/path/lookahead_navsat", 10);
     plane_navsat_debug_pub_ = create_publisher<sensor_msgs::msg::NavSatFix>("/path/debug/plane_navsat", 10);
     base_amplitude_debug_pub_ = create_publisher<std_msgs::msg::Float64>("/path/debug/base_amplitude_m", 10);
@@ -85,6 +92,8 @@ private:
         return;
       }
 
+      // Publish a geographic LineString for Foxglove so the current sine path
+      // and lookahead point can be inspected on a map.
       const double half_span = std::max(20.0, sine_geojson_half_span_m_);
       const double sample_step = std::max(0.5, sine_geojson_step_m_);
       const double x_start = plane_pos_local.x - half_span;
@@ -173,6 +182,9 @@ private:
           return;
         }
 
+        // Integrate the target point using wall-clock delta time. dt is capped
+        // later so a debugger pause or scheduler delay does not jump the target
+        // far downrange in one update.
         const int64_t now_ns = now().nanoseconds();
         double dt_s = 0.0;
         if (have_prev_target_time_) {
@@ -193,6 +205,8 @@ private:
         RCLCPP_INFO(get_logger(), "Plane local position ENU: x=%.2f m, y=%.2f m", plane_x, plane_y);
         Vec2 plane_pos_global(plane_x, plane_y);
 
+        // The path is easiest to define in the GV frame: local x is along the
+        // GV heading and local y is the desired lateral sweep offset.
         GvFrame gv_frame = buildGvFrame(
           gv_x,
           gv_y,
@@ -207,6 +221,10 @@ private:
         const double effective_period_s = spatial_wavelength_safe_m / gv_speed_safe_mps;
         const double spatial_angular_freq_rad_m = 2.0 * M_PI / spatial_wavelength_safe_m;
         const double speed_ratio = std::max(0.0, cruise_speed_mps_) / gv_speed_safe_mps;
+
+        // Choose amplitude so aircraft path length per wavelength matches the
+        // available aircraft/GV speed ratio. Faster aircraft produce wider
+        // sweeps; equal-or-slower aircraft collapse to a straight path.
         const double a_prime = solveAmplitude(speed_ratio);
         const double amplitude_m = (a_prime * spatial_wavelength_safe_m) / (2.0 * M_PI);
       
@@ -217,8 +235,9 @@ private:
           effective_period_s,
           plane_pos_local.x);
     
-        // Spatial sine wave e = A*sin(k * s + phi0)
-        // where s is along-track distance, A is amplitude, k is spatial angular frequency, e is lateral offset, phi is phase offset
+        // Spatial sine wave: y = A * sin(k*x + phi0), where x is along-track
+        // distance, A is amplitude, k is spatial frequency, and phi0 is chosen
+        // so the integrated target remains on the current sine geometry.
 
         const auto wrap_0_2pi = [](double a) {
           double w = std::fmod(a, 2.0 * M_PI);
@@ -229,6 +248,8 @@ private:
         };
 
         if (have_target_state_) {
+          // Reinitialize if the integrated target becomes invalid or is far
+          // from the aircraft. This prevents a stale target after topic resets.
           const double target_err_x = target_pos_local_.x - plane_pos_local.x;
           if (!std::isfinite(target_pos_local_.x) ||
               !std::isfinite(target_pos_local_.y) ||
@@ -260,6 +281,9 @@ private:
           const double dt_limited_s = std::min(dt_s, 1.0);
           const double a_prime = spatial_angular_freq_rad_m * amplitude_m;
           const double yprime = a_prime * std::cos(target_phase_rad_);
+
+          // Move the target along the sine curve at aircraft cruise speed, then
+          // subtract GV speed to express the target's x motion in the GV frame.
           const double xt_dot_abs_mps =
             std::max(0.0, cruise_speed_mps_) / std::sqrt(1.0 + yprime * yprime);
           const double x_rel_dot_mps = xt_dot_abs_mps - ground_vehicle_state_.speed;
@@ -274,6 +298,9 @@ private:
 
         const Vec2 target_local = target_pos_local_;
         const Vec2 target_global = gvLocalToGlobal(target_local, gv_frame);
+
+        // This phase offset is only used for visualization. It lets the
+        // Foxglove LineString pass through the integrated target point.
         const double phase_offset_rad =
           wrap_0_2pi(target_phase_rad_ - spatial_angular_freq_rad_m * target_local.x);
 
@@ -350,6 +377,7 @@ private:
           spatial_angular_freq_rad_m,
           phase_offset_rad);
 
+        // Convert the ENU lookahead point back to WGS84 for the tracking mode.
         double lookahead_lat = 0.0;
         double lookahead_lon = 0.0;
         double lookahead_alt = 0.0;
@@ -392,7 +420,8 @@ private:
       }
 
     void gvOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg){
-        // Process vehicle odometry data
+        // GV odometry provides speed and heading; GPS provides absolute
+        // position. Heading is the only orientation component used here.
         const auto& odom = *msg;
         ground_vehicle_state_.speed = std::hypot(odom.twist.twist.linear.x, odom.twist.twist.linear.y); 
         geometry_msgs::msg::Quaternion q = odom.pose.pose.orientation;
@@ -402,7 +431,8 @@ private:
     }
 
     void gvNavSatCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg){
-        // Process vehicle GNSS data
+        // The first valid GV fix defines the ENU tangent plane used for both GV
+        // and aircraft geodetic conversions.
         const auto& fix  = *msg;
         if (fix.status.status >= sensor_msgs::msg::NavSatStatus::STATUS_FIX) {
           if (gv_lat_origin_ == 0.0 && gv_lon_origin_ == 0.0){
@@ -424,7 +454,8 @@ private:
     }
 
     void planeGlobalPositionCallback(const px4_msgs::msg::VehicleGlobalPosition::SharedPtr msg){
-        // Process plane global position data if needed for path generation
+        // Aircraft global position feeds the geodetic-to-ENU conversion. A
+        // NavSat debug copy is published for plotting and bag analysis.
         const auto& global_pos = *msg;
         plane_state_.latitude = global_pos.lat;
         plane_state_.longitude = global_pos.lon;
@@ -444,7 +475,8 @@ private:
       }
 
     void planeLocalPositionCallback(const px4_msgs::msg::VehicleLocalPosition::SharedPtr msg){
-        // Process plane local position data if needed for path generation
+        // Local position is currently used as a heartbeat and future source for
+        // groundspeed-based path adjustments.
         const auto& local_pos = *msg;
         plane_state_.groundspeed = std::hypot(local_pos.vx, local_pos.vy);
         have_plane_local_ = true;

@@ -3,7 +3,7 @@
 <package format="3">
   <name>vehicle_tracking</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>PX4 ROS 2 fixed-wing vehicle tracking mode and GV-relative path generator.</description>
   <maintainer email="ryanberry1303@gmail.com">ryanb</maintainer>
   <license>TODO: License declaration</license>
 

@@ -18,7 +18,8 @@ find_package(foxglove_msgs REQUIRED)
 list(APPEND CMAKE_MODULE_PATH "/usr/share/cmake/geographiclib")
 find_package(GeographicLib REQUIRED)
 
-
+# PX4 external mode executable. The mode implementation is header-only in
+# include/vehicle_tracking/mode.hpp and is wrapped by src/main.cpp.
 add_executable(vehicle_tracking_node
         src/main.cpp)
 target_include_directories(vehicle_tracking_node PUBLIC
@@ -28,6 +29,7 @@ target_include_directories(vehicle_tracking_node PUBLIC
 ament_target_dependencies(vehicle_tracking_node rclcpp px4_msgs sensor_msgs)
 target_link_libraries(vehicle_tracking_node px4_ros2_cpp::px4_ros2_cpp rclcpp::rclcpp)
 
+# Local GV simulator used when real GV odometry/GNSS are not available.
 add_executable(simulated_vehicle_node src/simulated_vehicle_node.cpp)
 ament_target_dependencies(simulated_vehicle_node rclcpp nav_msgs sensor_msgs geometry_msgs)
 
@@ -35,6 +37,7 @@ ament_target_dependencies(simulated_vehicle_node rclcpp nav_msgs sensor_msgs geo
 target_include_directories(simulated_vehicle_node PRIVATE ${GeographicLib_INCLUDE_DIRS})
 target_link_libraries(simulated_vehicle_node ${GeographicLib_LIBRARIES})
 
+# Path generator that publishes /path/lookahead_navsat for vehicle_tracking_node.
 add_executable(path_generation_node src/path_generation_node.cpp src/path_math.cpp)
 ament_target_dependencies(path_generation_node rclcpp px4_msgs nav_msgs sensor_msgs std_msgs geometry_msgs foxglove_msgs px4_ros2_cpp)
 target_compile_definitions(path_generation_node PRIVATE VEHICLE_TRACKING_HAS_FOXGLOVE_MSGS=1)

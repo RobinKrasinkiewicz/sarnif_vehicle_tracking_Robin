@@ -3,11 +3,18 @@
 #include <cmath>
 #include <geometry_msgs/msg/quaternion.hpp>
 
-
+// Solve the dimensionless sine-wave amplitude A' that makes the path length
+// ratio match the requested aircraft/GV speed ratio.
 double solveAmplitude(double speed_ratio);
+
+// Extract planar yaw from a ROS quaternion. The vehicle tracking code only
+// needs the heading component of GV odometry.
 double quatToYaw(const geometry_msgs::msg::Quaternion& q);
+
 double radToDeg(double radians);
 
+// Lightweight 2-D math types used by the path generator. Keeping these local
+// avoids adding a larger linear algebra dependency for simple frame transforms.
 struct Vec2 {
   double x{0.0};
   double y{0.0};
@@ -21,7 +28,7 @@ struct Vec2 {
 };
 
 struct Mat2 {
-  // Row-major:
+  // Row-major storage:
   // [ a  b ]
   // [ c  d ]
   double a{1.0}, b{0.0};
@@ -38,9 +45,12 @@ struct Mat2 {
   }
 };
 
+// Ground-vehicle-relative frame. The origin is anchored at the GV plus an
+// optional forward lead distance, x points along the GV heading, and y points
+// to the left of the GV track.
 struct GvFrame {
-  Mat2 R_LG;     // local → global
-  Mat2 R_GL;     // global → local (transpose)
+  Mat2 R_LG;     // local to global
+  Mat2 R_GL;     // global to local (transpose)
   Vec2 p_anchor; // origin of GV local frame in global
 };
 
@@ -55,16 +65,16 @@ inline GvFrame buildGvFrame(
   const double c = std::cos(psi_gv);
   const double s = std::sin(psi_gv);
 
-  // Local → Global rotation
+  // Local-to-global rotation for a frame whose local x axis follows GV yaw.
   f.R_LG = {
     c, -s,
     s,  c
   };
 
-  // Global → Local rotation
+  // For a pure rotation matrix, the inverse is the transpose.
   f.R_GL = f.R_LG.transpose();
 
-  // Anchor point (GV position + optional forward lead)
+  // Anchor point: GV position plus optional lead along the GV forward axis.
   Vec2 p_gv(x_gv, y_gv);
   f.p_anchor = p_gv + f.R_LG * Vec2(lead_dist, 0.0);
 
