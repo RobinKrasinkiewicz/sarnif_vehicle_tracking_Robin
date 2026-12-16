@@ -35,7 +35,7 @@ struct Mat2 {
   double a{1.0}, b{0.0};
   double c{0.0}, d{1.0};
 
-  // Matrix-vecto multiplication
+  // Matrix-vector multiplication
   Vec2 operator*(const Vec2& v) const {
     return {a * v.x + b * v.y,
             c * v.x + d * v.y};
