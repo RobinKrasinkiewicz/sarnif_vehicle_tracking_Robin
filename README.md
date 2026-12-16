@@ -106,7 +106,7 @@ Prerequisites expected by this workspace:
 Build from the workspace root:
 
 ```bash
-cd ~/vehicle_tracking
+cd ~/sarnif_vehicle_tracking
 git submodule update --init --recursive
 source /opt/ros/$ROS_DISTRO/setup.bash
 colcon build --symlink-install
@@ -123,7 +123,7 @@ Terminal 1, PX4 SITL:
 
 ```bash
 cd ~/PX4-Autopilot
-source ~/vehicle_tracking/px4_sitl_setup.bash
+source ~/sarnif_vehicle_tracking/px4_sitl_setup.bash
 HEADLESS=1 make px4_sitl gz_rc_cessna
 ```
 
@@ -136,7 +136,7 @@ MicroXRCEAgent udp4 -p 8888
 Terminal 3, ROS path generation:
 
 ```bash
-cd ~/vehicle_tracking
+cd ~/sarnif_vehicle_tracking
 source install/setup.bash
 ros2 run vehicle_tracking path_generation_node
 ```
@@ -144,7 +144,7 @@ ros2 run vehicle_tracking path_generation_node
 Terminal 4, PX4 external tracking mode:
 
 ```bash
-cd ~/vehicle_tracking
+cd ~/sarnif_vehicle_tracking
 source install/setup.bash
 ros2 run vehicle_tracking vehicle_tracking_node
 ```
@@ -152,7 +152,7 @@ ros2 run vehicle_tracking vehicle_tracking_node
 Terminal 5, simulated GV:
 
 ```bash
-cd ~/vehicle_tracking
+cd ~/sarnif_vehicle_tracking
 source install/setup.bash
 ros2 run vehicle_tracking simulated_vehicle_node --ros-args -p path_mode:=3
 ```
@@ -164,7 +164,7 @@ Open QGroundControl, connect to the SITL vehicle, and take off normally from QGr
 Optional Foxglove bridge:
 
 ```bash
-cd ~/vehicle_tracking
+cd ~/sarnif_vehicle_tracking
 source install/setup.bash
 ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ```
