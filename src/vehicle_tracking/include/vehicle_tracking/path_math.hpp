@@ -22,6 +22,7 @@ struct Vec2 {
   Vec2() = default;
   Vec2(double x_, double y_) : x(x_), y(y_) {}
 
+  // Defines vector operations
   Vec2 operator+(const Vec2& o) const { return {x + o.x, y + o.y}; }
   Vec2 operator-(const Vec2& o) const { return {x - o.x, y - o.y}; }
   Vec2 operator*(double s) const { return {x * s, y * s}; }
@@ -34,6 +35,7 @@ struct Mat2 {
   double a{1.0}, b{0.0};
   double c{0.0}, d{1.0};
 
+  // Matrix-vecto multiplication
   Vec2 operator*(const Vec2& v) const {
     return {a * v.x + b * v.y,
             c * v.x + d * v.y};
@@ -54,14 +56,16 @@ struct GvFrame {
   Vec2 p_anchor; // origin of GV local frame in global
 };
 
+// Construct GV local coordinate frame 
 inline GvFrame buildGvFrame(
     double x_gv,
     double y_gv,
-    double psi_gv,
-    double lead_dist)
+    double psi_gv, // Yaw in radians 
+    double lead_dist) 
 {
   GvFrame f;
 
+  // Use to rotate local coordinate system
   const double c = std::cos(psi_gv);
   const double s = std::sin(psi_gv);
 
@@ -72,6 +76,7 @@ inline GvFrame buildGvFrame(
   };
 
   // For a pure rotation matrix, the inverse is the transpose.
+  // Global-to-local
   f.R_GL = f.R_LG.transpose();
 
   // Anchor point: GV position plus optional lead along the GV forward axis.
@@ -81,17 +86,22 @@ inline GvFrame buildGvFrame(
   return f;
 }
 
+// Converts global position into coordinates relative to the ground vehicle
 inline Vec2 globalToGvLocal(
     const Vec2& p_global,
     const GvFrame& gv)
 {
+  // Displacement from anhor
   Vec2 r = p_global - gv.p_anchor;
+  // Rotate displaement int GV oordinate system
   return gv.R_GL * r;
 }
 
+// COnverts position relative to the ground vehile into global coordinates
 inline Vec2 gvLocalToGlobal(
     const Vec2& p_local,
     const GvFrame& gv)
 {
+  // Rotates point into global coordinates and adds anchor position 
   return gv.p_anchor + gv.R_LG * p_local;
 }
