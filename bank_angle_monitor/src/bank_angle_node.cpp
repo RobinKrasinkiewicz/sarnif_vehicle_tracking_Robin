@@ -1,2 +1,0 @@
-
-// Bank angle monitoring node
