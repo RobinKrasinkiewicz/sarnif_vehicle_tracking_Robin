@@ -1,6 +1,7 @@
 #include <cmath>
 #include <memory>
 #include <algorithm>
+#include <functional>
 
 #include "rclcpp/rclcpp.hpp"
 // Receieve PX4 Data
