@@ -161,6 +161,16 @@ Terminal 6, QGroundControl:
 
 Open QGroundControl, connect to the SITL vehicle, and take off normally from QGroundControl first. After the aircraft is flying and the ROS nodes are publishing a valid lookahead point, use the QGroundControl flight-mode selector to switch into `Vehicle Tracking`.
 
+
+Optional Bank Angle Monitor: 
+
+```bash
+cd ~/sarnif_vehicle_tracking
+source /opt/ros/$ROS_DISTRO/setup.bash
+source install/setup.bash
+ros2 run bank_angle_monitor bank_angle_node
+```
+
 Optional Foxglove bridge:
 
 ```bash
